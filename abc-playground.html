@@ -1,0 +1,1266 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ABC Notation — пісочниця</title>
+
+<!-- abcjs: рендер нот + MIDI плеєр -->
+<script src="https://cdn.jsdelivr.net/npm/abcjs@6.4.4/dist/abcjs-basic-min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/abcjs@6.4.4/abcjs-audio.css">
+
+<style>
+  :root {
+    --bg: #f5f1e8;
+    --ink: #1a1a1a;
+    --muted: #6b6557;
+    --accent: #8b2c1f;
+    --paper: #fffdf7;
+    --line: #d4cdb8;
+    --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    font-family: 'EB Garamond', Georgia, 'Times New Roman', serif;
+    background: var(--bg);
+    color: var(--ink);
+    min-height: 100vh;
+  }
+
+  header {
+    padding: 28px 32px 16px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: baseline;
+    gap: 24px;
+    flex-wrap: wrap;
+  }
+
+  h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.01em; }
+  h1 .accent { color: var(--accent); font-style: italic; }
+  .subtitle { color: var(--muted); font-size: 15px; font-style: italic; }
+
+  .controls {
+    margin-left: auto;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+
+  select, button {
+    font-family: inherit;
+    font-size: 14px;
+    padding: 6px 12px;
+    border: 1px solid var(--line);
+    background: var(--paper);
+    color: var(--ink);
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all .15s;
+  }
+  select:hover, button:hover { border-color: var(--accent); color: var(--accent); }
+  button.primary { background: var(--accent); color: var(--paper); border-color: var(--accent); }
+  button.primary:hover { background: #6f2218; color: var(--paper); }
+  button.icon { width: 32px; padding: 6px 0; text-align: center; font-weight: 600; }
+  button.danger:hover { background: #8b2c1f; color: var(--paper); border-color: #8b2c1f; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  button:disabled:hover { border-color: var(--line); color: var(--ink); }
+
+  main {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    background: var(--line);
+    min-height: calc(100vh - 90px);
+  }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+
+  .panel { background: var(--bg); padding: 24px; display: flex; flex-direction: column; }
+  .panel h2 {
+    margin: 0 0 12px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  #save-status {
+    margin-left: 12px;
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+    color: #4a7c3a;
+    font-style: italic;
+    opacity: 0;
+    transition: opacity .3s;
+  }
+  #save-status.show { opacity: 1; }
+
+  #abc-input {
+    flex: 1; width: 100%; min-height: 400px;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--paper);
+    box-shadow: var(--shadow);
+    font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+    font-size: 14px; line-height: 1.6;
+    color: var(--ink);
+    resize: none; outline: none;
+    tab-size: 2;
+  }
+  #abc-input:focus { border-color: var(--accent); }
+
+  #notation {
+    flex: 1;
+    background: var(--paper);
+    border-radius: 6px;
+    box-shadow: var(--shadow);
+    padding: 16px;
+    overflow: auto;
+    min-height: 200px;
+  }
+  #notation svg { max-width: 100%; height: auto; }
+
+  #player-container {
+    margin-top: 12px;
+    padding: 8px;
+    background: var(--paper);
+    border-radius: 6px;
+    box-shadow: var(--shadow);
+    min-height: 56px;
+    display: none;
+  }
+  #player-container.active { display: block; }
+
+  #errors {
+    margin-top: 12px;
+    color: var(--accent);
+    font-size: 13px;
+    font-family: 'JetBrains Mono', monospace;
+    white-space: pre-wrap;
+    min-height: 1em;
+  }
+
+  footer {
+    padding: 12px 32px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 12px;
+    font-style: italic;
+    border-top: 1px solid var(--line);
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+
+  /* --- модальні вікна --- */
+  .modal {
+    position: fixed; inset: 0; z-index: 1000;
+    display: none;
+    align-items: center; justify-content: center;
+    padding: 20px;
+  }
+  .modal.open { display: flex; }
+  .modal-overlay {
+    position: absolute; inset: 0;
+    background: rgba(26, 26, 26, 0.5);
+    backdrop-filter: blur(2px);
+  }
+  .modal-content {
+    position: relative;
+    background: var(--paper);
+    border-radius: 8px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.3);
+    max-width: 900px; width: 100%;
+    max-height: 90vh; overflow-y: auto;
+    padding: 32px 40px 40px;
+  }
+  .modal-close {
+    position: absolute;
+    top: 16px; right: 16px;
+    width: 36px; height: 36px;
+    border-radius: 50%;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    font-size: 20px; line-height: 1;
+    cursor: pointer;
+    color: var(--muted);
+    transition: all .15s;
+  }
+  .modal-close:hover {
+    background: var(--accent);
+    color: var(--paper);
+    border-color: var(--accent);
+  }
+  .modal h2 { margin: 0 0 8px; font-size: 28px; font-weight: 600; letter-spacing: -0.01em; }
+  .modal h2 .accent { color: var(--accent); font-style: italic; }
+  .modal .lead { color: var(--muted); font-style: italic; margin: 0 0 24px; }
+  .modal h3 {
+    margin: 28px 0 10px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 6px;
+  }
+
+  .ref-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+  .ref-table td {
+    padding: 6px 12px 6px 0;
+    vertical-align: top;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .ref-table td:first-child {
+    font-family: 'JetBrains Mono', Consolas, monospace;
+    color: var(--accent);
+    white-space: nowrap;
+    width: 1%;
+    padding-right: 20px;
+  }
+  .ref-table tr:hover { background: rgba(139, 44, 31, 0.04); }
+
+  .modal p, .modal li { font-size: 15px; line-height: 1.6; }
+  .modal code {
+    font-family: 'JetBrains Mono', Consolas, monospace;
+    font-size: 0.9em;
+    background: var(--bg);
+    padding: 1px 6px;
+    border-radius: 3px;
+    color: var(--accent);
+  }
+
+  .modal-tip {
+    margin: 16px 0;
+    padding: 12px 16px;
+    background: var(--bg);
+    border-left: 3px solid var(--accent);
+    border-radius: 0 4px 4px 0;
+    font-size: 14px;
+    color: var(--ink);
+  }
+  .modal-tip strong { color: var(--accent); }
+
+  .code-block {
+    font-family: 'JetBrains Mono', Consolas, monospace;
+    font-size: 13px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 12px 14px;
+    margin: 10px 0;
+    white-space: pre;
+    overflow-x: auto;
+    line-height: 1.55;
+    color: var(--ink);
+  }
+
+  /* --- бібліотека --- */
+  .library-actions {
+    display: flex;
+    gap: 8px;
+    margin: 16px 0 24px;
+    flex-wrap: wrap;
+  }
+  .library-actions button {
+    font-family: inherit;
+    font-size: 14px;
+    padding: 8px 14px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--ink);
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .library-actions button:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--paper);
+  }
+  .library-actions button.primary {
+    background: var(--accent);
+    color: var(--paper);
+    border-color: var(--accent);
+  }
+  .library-actions button.primary:hover {
+    background: #6f2218;
+    color: var(--paper);
+  }
+  #library-list { display: flex; flex-direction: column; gap: 4px; }
+  .library-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    transition: border-color .15s;
+  }
+  .library-item:hover { border-color: var(--accent); }
+  .library-item-name {
+    flex: 1;
+    font-size: 15px;
+    cursor: pointer;
+    font-family: 'EB Garamond', Georgia, serif;
+    color: var(--ink);
+  }
+  .library-item-name:hover { color: var(--accent); }
+  .library-item-actions { display: flex; gap: 4px; }
+  .library-item-actions button {
+    padding: 4px 10px;
+    font-size: 13px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    cursor: pointer;
+    color: var(--muted);
+    transition: all .15s;
+    font-family: inherit;
+  }
+  .library-item-actions button:hover {
+    background: var(--paper);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .library-item-actions button.danger:hover {
+    background: var(--accent);
+    color: var(--paper);
+    border-color: var(--accent);
+  }
+  .library-empty {
+    text-align: center;
+    color: var(--muted);
+    font-style: italic;
+    padding: 32px 16px;
+    background: var(--bg);
+    border-radius: 4px;
+    margin-bottom: 16px;
+  }
+  .library-stats {
+    margin-top: 16px;
+    color: var(--muted);
+    font-size: 13px;
+    font-style: italic;
+    text-align: right;
+  }
+
+  /* --- друк / PDF --- */
+  @media print {
+    @page { margin: 1.5cm; }
+    body { background: white; }
+    header, footer, #player-container, #errors, .modal { display: none !important; }
+    main {
+      display: block;
+      background: white;
+      min-height: auto;
+      grid-template-columns: none;
+    }
+    .panel:first-child { display: none !important; }
+    .panel { padding: 0; background: white; }
+    .panel h2 { display: none; }
+    #notation {
+      box-shadow: none;
+      border: none;
+      padding: 0;
+      overflow: visible;
+      background: white;
+    }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>ABC <span class="accent">Notation</span></h1>
+  <span class="subtitle">пісочниця для красивого набору нот</span>
+
+  <div class="controls">
+    <select id="examples" title="Завантажити мелодію">
+      <option value="">— мелодії —</option>
+      <optgroup label="Приклади" id="builtin-group">
+        <option value="scale">Гама До-мажор</option>
+        <option value="kalyna">Ой у лузі червона калина</option>
+        <option value="bach">Bach — Менует (фрагмент)</option>
+        <option value="piano">Фортепіано — каденція</option>
+        <option value="chords">Акорди + ліги</option>
+        <option value="twovoice">Двоголосся</option>
+        <option value="lyrics">З текстом (lyrics)</option>
+      </optgroup>
+      <optgroup label="Мої мелодії" id="user-group" style="display:none"></optgroup>
+    </select>
+    <button id="btn-play" class="primary">▶ Грати</button>
+    <button id="btn-save" title="Зберегти поточний текст у бібліотеку зі своєю назвою">💾 Зберегти</button>
+    <button id="btn-library" title="Управління мелодіями (створити, перейменувати, видалити, експорт/імпорт)">🗂 Бібліотека</button>
+    <button id="btn-png">⇩ PNG</button>
+    <button id="btn-print">🖨 PDF</button>
+    <button id="btn-reset" title="Скинути до прикладу за замовчуванням">↺ Скинути</button>
+    <button id="btn-help" class="icon" title="Довідка">?</button>
+  </div>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Джерело ABC <span id="save-status"></span></h2>
+    <textarea id="abc-input" spellcheck="false"></textarea>
+    <div id="errors"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Ноти</h2>
+    <div id="notation"></div>
+    <div id="player-container"></div>
+  </section>
+</main>
+
+<footer>
+  Документація: <a href="https://abcnotation.com/wiki/abc:standard:v2.1" target="_blank" rel="noopener">ABC Standard v2.1</a> ·
+  <a href="https://paulrosen.github.io/abcjs/" target="_blank" rel="noopener">abcjs docs</a> ·
+  <a href="https://abcnotation.com/examples" target="_blank" rel="noopener">Бібліотека мелодій</a> ·
+  <a href="https://github.com/heptopus/music-edit" target="_blank" rel="noopener">GitHub</a>
+</footer>
+
+<!-- ====== ДОВІДКА ====== -->
+<div id="help-modal" class="modal" role="dialog" aria-labelledby="help-title">
+  <div class="modal-overlay" data-close></div>
+  <div class="modal-content">
+    <button class="modal-close" data-close aria-label="Закрити">×</button>
+
+    <h2 id="help-title">ABC <span class="accent">Notation</span> — довідник</h2>
+    <p class="lead">Текстовий формат запису нот. ABC-файл складається з шапки (метадані) і тіла (власне ноти).</p>
+
+    <h3>Заголовок (шапка)</h3>
+    <table class="ref-table">
+      <tr><td>X:1</td><td>Номер мелодії (обов'язково першим)</td></tr>
+      <tr><td>T:Назва</td><td>Title — назва твору</td></tr>
+      <tr><td>C:Автор</td><td>Composer — композитор</td></tr>
+      <tr><td>M:4/4</td><td>Meter — розмір (4/4, 3/4, 6/8, C, C|)</td></tr>
+      <tr><td>L:1/8</td><td>Базова тривалість (1/4, 1/8, 1/16)</td></tr>
+      <tr><td>Q:1/4=120</td><td>Tempo — темп (четверть = 120)</td></tr>
+      <tr><td>K:G</td><td>Key — тональність. <strong>Завжди останньою!</strong> Після неї йдуть ноти.</td></tr>
+    </table>
+    <div class="modal-tip">
+      Тональності: <code>K:G</code>, <code>K:Dm</code>, <code>K:Bb</code>, <code>K:F#m</code>, <code>K:Eb</code>, <code>K:none</code> (без знаків).
+    </div>
+
+    <h3>Висота нот</h3>
+    <p>Заглавна <code>C</code> — це <strong>до першої октави (middle C, C4)</strong>. Велика і мала октави позначаються комами.</p>
+    <table class="ref-table">
+      <tr><td>C D E F G A B</td><td>Перша октава (С = middle C / до першої)</td></tr>
+      <tr><td>c d e f g a b</td><td>Друга октава (на октаву вище)</td></tr>
+      <tr><td>c' d' e'</td><td>Третя октава (апостроф = ще октава вгору)</td></tr>
+      <tr><td>C, D, E,</td><td>Мала октава (кома = на октаву нижче від заглавної)</td></tr>
+      <tr><td>C,, D,,</td><td>Велика октава</td></tr>
+      <tr><td>C,,,</td><td>Контроктава</td></tr>
+      <tr><td>z</td><td>Пауза (rest)</td></tr>
+      <tr><td>Z</td><td>Цілотактова пауза</td></tr>
+      <tr><td>Z4</td><td>4 тактові паузи поспіль</td></tr>
+    </table>
+
+    <h3>Тривалості</h3>
+    <p>Залежать від базової <code>L:</code>. Якщо <code>L:1/8</code>:</p>
+    <table class="ref-table">
+      <tr><td>c</td><td>Восьма (1 × L)</td></tr>
+      <tr><td>c2</td><td>Четверть (2 × L)</td></tr>
+      <tr><td>c4</td><td>Половинна</td></tr>
+      <tr><td>c8</td><td>Ціла</td></tr>
+      <tr><td>c/</td><td>Шістнадцята (1/2 × L)</td></tr>
+      <tr><td>c/4</td><td>Тридцять друга (1/4 × L)</td></tr>
+      <tr><td>c3/2</td><td>Восьма з крапкою (1.5 × L)</td></tr>
+      <tr><td>c&gt;d</td><td>Пунктирний ритм (c з крапкою + швидка d)</td></tr>
+      <tr><td>c&lt;d</td><td>Зворотний пунктир</td></tr>
+    </table>
+
+    <h3>Альтерації</h3>
+    <table class="ref-table">
+      <tr><td>^c</td><td>Дієз</td></tr>
+      <tr><td>^^c</td><td>Дубль-дієз</td></tr>
+      <tr><td>_c</td><td>Бемоль</td></tr>
+      <tr><td>__c</td><td>Дубль-бемоль</td></tr>
+      <tr><td>=c</td><td>Бекар</td></tr>
+    </table>
+
+    <h3>Тактові риски та повтори</h3>
+    <table class="ref-table">
+      <tr><td>|</td><td>Звичайна тактова риска</td></tr>
+      <tr><td>||</td><td>Подвійна риска</td></tr>
+      <tr><td>|]</td><td>Фінальна (товста)</td></tr>
+      <tr><td>[|</td><td>Початкова товста</td></tr>
+      <tr><td>|:</td><td>Початок повтору</td></tr>
+      <tr><td>:|</td><td>Кінець повтору</td></tr>
+      <tr><td>::</td><td>Кінець + початок повтору одночасно</td></tr>
+      <tr><td>|1 ... :| |2 ...</td><td>Вольти (1-ша і 2-га закінчення)</td></tr>
+    </table>
+
+    <h3>Групування</h3>
+    <table class="ref-table">
+      <tr><td>[ceg]</td><td>Акорд (звуки одночасно)</td></tr>
+      <tr><td>(cde)</td><td>Ліга (slur) — фразування</td></tr>
+      <tr><td>c-c</td><td>Залігована тривалість (tie)</td></tr>
+      <tr><td>(3cde</td><td>Тріоль з трьох восьмих</td></tr>
+      <tr><td>(5cdefg</td><td>Квінтоль (5 нот)</td></tr>
+      <tr><td>cccc</td><td>Чотири восьмі, з'єднані в'язкою</td></tr>
+      <tr><td>cc cc</td><td>Дві в'язки по дві восьмі (пробіл розриває)</td></tr>
+    </table>
+    <div class="modal-tip">
+      <strong>Важливо:</strong> пробіли керують в'язками (beams). Без пробілу — ноти з'єднуються, з пробілом — розділяються.
+    </div>
+
+    <h3>Декорації та динаміка</h3>
+    <table class="ref-table">
+      <tr><td>"Am"c</td><td>Акордовий символ над нотою</td></tr>
+      <tr><td>"^pizz."c</td><td>Текст зверху (^)</td></tr>
+      <tr><td>"_arco"c</td><td>Текст знизу (_)</td></tr>
+      <tr><td>!ff!c</td><td>Динаміка (pp, p, mp, mf, f, ff, fff)</td></tr>
+      <tr><td>!fermata!c2</td><td>Фермата</td></tr>
+      <tr><td>!staccato!c</td><td>Стакато</td></tr>
+      <tr><td>!accent!c</td><td>Акцент</td></tr>
+      <tr><td>!trill!c</td><td>Трель</td></tr>
+      <tr><td>~c</td><td>Загальний орнамент (мордент)</td></tr>
+      <tr><td>.c</td><td>Стакато (коротка форма)</td></tr>
+    </table>
+
+    <h3>Текст під нотами (lyrics)</h3>
+    <p>Рядок <code>w:</code> йде <strong>одразу під</strong> рядком з нотами:</p>
+    <table class="ref-table">
+      <tr><td>Му-зи-ка</td><td>Дефіс між складами</td></tr>
+      <tr><td>сло-во_</td><td>Підкреслення = розспів на наступну ноту</td></tr>
+      <tr><td>*</td><td>Пропустити ноту (інструментальна)</td></tr>
+      <tr><td>|</td><td>Перехід на наступний такт</td></tr>
+      <tr><td>~</td><td>Жорсткий пробіл між словами</td></tr>
+    </table>
+
+    <h3>Скрипковий, басовий та інші ключі</h3>
+    <p>За замовчуванням після <code>K:</code> ставиться <strong>скрипковий ключ</strong>. Щоб змінити — додайте параметр <code>clef=</code>:</p>
+    <table class="ref-table">
+      <tr><td>K:C</td><td>За замовчуванням — скрипковий (treble)</td></tr>
+      <tr><td>K:C clef=treble</td><td>Скрипковий ключ явно</td></tr>
+      <tr><td>K:C clef=bass</td><td>Басовий ключ (Fa)</td></tr>
+      <tr><td>K:C clef=alto</td><td>Альтовий (До на середній лінії)</td></tr>
+      <tr><td>K:C clef=tenor</td><td>Теноровий (До на 4-й лінії)</td></tr>
+      <tr><td>K:C clef=treble-8</td><td>Скрипковий, звучить октавою нижче</td></tr>
+      <tr><td>K:C clef=bass+8</td><td>Басовий, звучить октавою вище</td></tr>
+      <tr><td>K:C clef=perc</td><td>Перкусійний (ударні)</td></tr>
+      <tr><td>K:C clef=none</td><td>Зовсім без ключа</td></tr>
+    </table>
+    <div class="modal-tip">
+      <strong>Важливо:</strong> назви нот завжди абсолютні. <code>C</code> — це до першої октави в будь-якому ключі. Ключ змінює лише <em>де</em> нота малюється на стані, а не її <em>висоту</em>.
+    </div>
+
+    <h3>Аколада (фігурна дужка через кілька станів)</h3>
+    <p>За замовчуванням голоси з різними <code>V:</code> малюються як <strong>окремі стани без з'єднання зліва</strong>. Щоб додати аколаду — фігурну дужку (фортепіано) або квадратну (хор, оркестр) — потрібна директива <code>%%score</code>:</p>
+    <table class="ref-table">
+      <tr><td>%%score {1 2}</td><td>Фігурна дужка — фортепіано</td></tr>
+      <tr><td>%%score {1|2}</td><td>Фігурна дужка + наскрізні тактові риски</td></tr>
+      <tr><td>%%score [1 2]</td><td>Квадратна скоба — для груп інструментів, хорів</td></tr>
+      <tr><td>%%score (1 2)</td><td>Обидва голоси на ОДНОМУ стані (об'єднані)</td></tr>
+      <tr><td>%%score 1 2</td><td>Два окремі стани без жодного з'єднання</td></tr>
+      <tr><td>%%staves {1 2}</td><td>Альтернатива до <code>%%score</code></td></tr>
+    </table>
+    <div class="modal-tip">
+      <strong>Найчастіша причина "не малюється":</strong> ID у <code>%%score</code> не збігаються з ID у <code>V:</code>. Якщо в коді <code>V:1</code> і <code>V:2</code> — пишіть <code>%%score {1 2}</code>. Якщо <code>V:rh</code> і <code>V:lh</code> — то <code>%%score {rh lh}</code>.
+    </div>
+
+    <h3>Фортепіано — повний приклад</h3>
+    <div class="code-block">X:1
+T:Фортепіано
+M:4/4
+L:1/4
+K:C
+%%score {1|2}
+V:1 clef=treble name="Права"
+[CEG]4 | [FAc]4 | [GBd]4 | [CEG]4 |]
+V:2 clef=bass name="Ліва"
+C,4 | F,4 | G,4 | C,4 |]</div>
+
+    <h3>Багатоголосся</h3>
+    <table class="ref-table">
+      <tr><td>V:1 name="Сопрано"</td><td>Підпис голосу зліва</td></tr>
+      <tr><td>V:1 snm="C"</td><td>Короткий підпис (на наступних рядках)</td></tr>
+      <tr><td>V:2 clef=bass</td><td>Окремий ключ для голосу</td></tr>
+      <tr><td>V:1 stem=up</td><td>Штилі завжди вгору</td></tr>
+      <tr><td>V:2 stem=down</td><td>Штилі завжди вниз</td></tr>
+    </table>
+
+    <h3>Корисні директиви форматування</h3>
+    <table class="ref-table">
+      <tr><td>%%titlefont Times-Roman 18</td><td>Шрифт назви</td></tr>
+      <tr><td>%%staffwidth 700</td><td>Ширина нотного стану</td></tr>
+      <tr><td>%%scale 1.2</td><td>Загальний масштаб</td></tr>
+      <tr><td>%%stretchlast false</td><td>Не розтягувати останній такт</td></tr>
+      <tr><td>%</td><td>Коментар до кінця рядка</td></tr>
+    </table>
+
+    <h3>Поради</h3>
+    <ul>
+      <li>Завжди починайте з <code>X:1</code> і закінчуйте шапку <code>K:</code> — це обов'язкові поля.</li>
+      <li>Якщо ноти не з'являються — перевірте, чи <code>K:</code> справді остання в шапці.</li>
+      <li>Довгі мелодії розбивайте на рядки по 4–8 тактів — джерело залишається читабельним.</li>
+      <li>Кнопка <strong>💾 Зберегти</strong> зберігає поточний текст під назвою у «Мої мелодії».</li>
+      <li>Кнопка <strong>🗂 Бібліотека</strong> — створити нову, перейменувати, видалити, експорт/імпорт у JSON.</li>
+      <li>Експорт у JSON — для бекапу або перенесення мелодій між пристроями.</li>
+      <li>Для натхнення: <code>thesession.org</code> — 50 000+ мелодій реальних людей у форматі ABC.</li>
+    </ul>
+  </div>
+</div>
+
+<!-- ====== БІБЛІОТЕКА ====== -->
+<div id="library-modal" class="modal" role="dialog" aria-labelledby="library-title">
+  <div class="modal-overlay" data-close></div>
+  <div class="modal-content">
+    <button class="modal-close" data-close aria-label="Закрити">×</button>
+
+    <h2 id="library-title">Бібліотека <span class="accent">мелодій</span></h2>
+    <p class="lead">Управління збереженими мелодіями: створення, перейменування, видалення, експорт/імпорт.</p>
+
+    <div class="library-actions">
+      <button id="lib-create" class="primary">+ Створити нову</button>
+      <button id="lib-export">⬇ Експорт у JSON</button>
+      <button id="lib-import">⬆ Імпорт із JSON</button>
+      <input type="file" id="lib-import-file" accept=".json,application/json" style="display:none">
+    </div>
+
+    <h3>Збережені мелодії</h3>
+    <div id="library-list"></div>
+    <div id="library-empty" class="library-empty" style="display:none">
+      Поки немає жодної збереженої мелодії.<br>
+      Створіть нову через «+ Створити нову» або збережіть поточний текст редактора кнопкою «💾 Зберегти».
+    </div>
+    <div id="library-stats" class="library-stats"></div>
+  </div>
+</div>
+
+<script>
+  // --- приклади ABC ---
+  const examples = {
+    scale: `X:1
+T:Гама До-мажор
+M:4/4
+L:1/4
+K:C
+C D E F | G A B c | c B A G | F E D C |]`,
+
+    kalyna: `X:1
+T:Ой у лузі червона калина
+C:Народна
+M:4/4
+L:1/4
+Q:1/4=90
+K:D
+A2 A B | A2 F2 | E2 D2 | A,4 |
+F2 F G | F2 D2 | E2 D2 | A,4 |
+"D"d2 d c | "A"d2 A2 | "D"F2 A2 | d4 |
+"G"B2 A G | "D"F2 D2 | "A"E2 "D"D2 | D4 |]`,
+
+    bach: `X:1
+T:Менует G-dur (фрагмент)
+C:J.S. Bach (приписується Petzold)
+M:3/4
+L:1/8
+Q:1/4=120
+K:G
+|: d2 G2 A2 | B2 G2 z2 | c2 D2 E2 | F2 D2 z2 |
+   e2 c2 d2 | (3efg d2 c2 | B2 A2 G2 | A4 z2 :|`,
+
+    piano: `X:1
+T:Каденція I–IV–V–I
+C:Приклад фортепіано
+M:4/4
+L:1/4
+Q:1/4=80
+K:C
+%%score {1|2}
+V:1 clef=treble name="Права"
+[CEG]4 | [FAc]4 | [GBd]4 | [CEG]4 |]
+V:2 clef=bass name="Ліва"
+C,4 | F,4 | G,4 | C,4 |]`,
+
+    chords: `X:1
+T:Акорди та ліги
+M:4/4
+L:1/4
+K:G
+"G"[GBd]2 (3DEF G2 | "C"[CEG]2 (GAB) c2 | "D"[DFA]2 d2- | d2 "G"[GBd]2 |]`,
+
+    twovoice: `X:1
+T:Двоголосся
+M:4/4
+L:1/4
+K:C
+V:1
+c d e f | g f e d | c2 e2 | c4 |]
+V:2
+C, D, E, F, | G, A, G, F, | E,2 C,2 | C,4 |]`,
+
+    lyrics: `X:1
+T:Зразок з текстом
+M:4/4
+L:1/4
+K:F
+"F"F2 G A | "Bb"B2 A G | "C"A2 G F | "F"F4 |]
+w: Му-зи-ка нас зв'я-за-ла на-зав-жди`
+  };
+
+  // --- DOM ---
+  const $input = document.getElementById('abc-input');
+  const $notation = document.getElementById('notation');
+  const $errors = document.getElementById('errors');
+  const $examples = document.getElementById('examples');
+  const $btnPlay = document.getElementById('btn-play');
+  const $btnPng = document.getElementById('btn-png');
+  const $btnPrint = document.getElementById('btn-print');
+  const $btnReset = document.getElementById('btn-reset');
+  const $btnHelp = document.getElementById('btn-help');
+  const $btnSave = document.getElementById('btn-save');
+  const $btnLibrary = document.getElementById('btn-library');
+  const $userGroup = document.getElementById('user-group');
+  const $playerContainer = document.getElementById('player-container');
+  const $modal = document.getElementById('help-modal');
+  const $saveStatus = document.getElementById('save-status');
+
+  const $libraryModal = document.getElementById('library-modal');
+  const $libraryList = document.getElementById('library-list');
+  const $libraryEmpty = document.getElementById('library-empty');
+  const $libraryStats = document.getElementById('library-stats');
+  const $libCreate = document.getElementById('lib-create');
+  const $libExport = document.getElementById('lib-export');
+  const $libImport = document.getElementById('lib-import');
+  const $libImportFile = document.getElementById('lib-import-file');
+
+  const STORAGE_KEY = 'abc-playground-content-v1';
+  const MELODIES_KEY = 'abc-playground-melodies-v1';
+
+  const NEW_MELODY_TEMPLATE = `X:1
+T:NAME_PLACEHOLDER
+M:4/4
+L:1/4
+Q:1/4=100
+K:C
+| C D E F | G A B c | c B A G | F E D C |]`;
+
+  let synthControl = null;
+  let visualObj = null;
+  let saveTimeout = null;
+  let currentMelody = null;
+
+  // --- збереження чернетки ---
+  function saveContent() {
+    try {
+      localStorage.setItem(STORAGE_KEY, $input.value);
+      flashStatus('✓ збережено');
+    } catch (e) {
+      flashStatus('⚠ не збережено');
+    }
+  }
+  function loadContent() {
+    try { return localStorage.getItem(STORAGE_KEY); } catch (e) { return null; }
+  }
+  function clearStoredContent() {
+    try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+  }
+  function flashStatus(text, durationMs = 1500) {
+    $saveStatus.textContent = text;
+    $saveStatus.classList.add('show');
+    clearTimeout(saveTimeout);
+    saveTimeout = setTimeout(() => $saveStatus.classList.remove('show'), durationMs);
+  }
+
+  // --- користувацькі мелодії ---
+  function loadUserMelodies() {
+    try {
+      const raw = localStorage.getItem(MELODIES_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (e) { return {}; }
+  }
+  function saveUserMelodies(melodies) {
+    try {
+      localStorage.setItem(MELODIES_KEY, JSON.stringify(melodies));
+      return true;
+    } catch (e) {
+      alert('Не вдалося зберегти: сховище переповнене або недоступне.');
+      return false;
+    }
+  }
+  function rebuildUserMelodiesDropdown() {
+    const melodies = loadUserMelodies();
+    const names = Object.keys(melodies).sort((a, b) => a.localeCompare(b, 'uk'));
+    $userGroup.innerHTML = '';
+    if (names.length === 0) {
+      $userGroup.style.display = 'none';
+    } else {
+      $userGroup.style.display = '';
+      names.forEach(name => {
+        const opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = name;
+        $userGroup.appendChild(opt);
+      });
+    }
+  }
+  function extractTitle(abcText) {
+    const m = abcText.match(/^T:\s*(.+)$/m);
+    return m ? m[1].trim() : '';
+  }
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
+  // --- рендер нот ---
+  function render() {
+    const code = $input.value;
+    try {
+      const result = ABCJS.renderAbc('notation', code, {
+        responsive: 'resize',
+        add_classes: true,
+        staffwidth: 700,
+        paddingtop: 8,
+        paddingbottom: 8
+      });
+      visualObj = result[0];
+      $errors.textContent = '';
+    } catch (e) {
+      $errors.textContent = '⚠ ' + e.message;
+    }
+  }
+
+  // --- MIDI плеєр ---
+  async function setupPlayer() {
+    if (!visualObj) { render(); }
+    if (!visualObj) return;
+
+    $playerContainer.classList.add('active');
+    $playerContainer.innerHTML = '<div id="audio"></div>';
+
+    if (!synthControl) {
+      synthControl = new ABCJS.synth.SynthController();
+    }
+    synthControl.load('#audio', null, {
+      displayLoop: true,
+      displayRestart: true,
+      displayPlay: true,
+      displayProgress: true,
+      displayWarp: true
+    });
+
+    const midiBuffer = new ABCJS.synth.CreateSynth();
+    try {
+      await midiBuffer.init({ visualObj });
+      await synthControl.setTune(visualObj, false, {});
+    } catch (e) {
+      $errors.textContent = '⚠ MIDI: ' + e.message;
+    }
+  }
+
+  // --- PNG експорт ---
+  async function downloadPng() {
+    const svgs = $notation.querySelectorAll('svg');
+    if (!svgs.length) return;
+
+    const scale = 2;
+    const padding = 16;
+    const dims = [];
+    let totalHeight = padding * 2;
+    let maxWidth = 0;
+
+    svgs.forEach(svg => {
+      const rect = svg.getBoundingClientRect();
+      const w = rect.width || svg.viewBox.baseVal.width;
+      const h = rect.height || svg.viewBox.baseVal.height;
+      dims.push({ w, h });
+      totalHeight += h;
+      maxWidth = Math.max(maxWidth, w);
+    });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = (maxWidth + padding * 2) * scale;
+    canvas.height = totalHeight * scale;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.scale(scale, scale);
+
+    let y = padding;
+    for (let i = 0; i < svgs.length; i++) {
+      const svgData = new XMLSerializer().serializeToString(svgs[i]);
+      const blob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      try {
+        const img = await loadImage(url);
+        ctx.drawImage(img, padding, y, dims[i].w, dims[i].h);
+        y += dims[i].h;
+      } catch (e) {
+        $errors.textContent = '⚠ PNG: ' + e.message;
+      }
+      URL.revokeObjectURL(url);
+    }
+
+    canvas.toBlob(blob => {
+      if (blob) downloadBlob(blob, 'notes.png');
+    }, 'image/png');
+  }
+
+  function loadImage(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('image load failed'));
+      img.src = src;
+    });
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 100);
+  }
+
+  function printPdf() { window.print(); }
+
+  // --- модалки ---
+  function openHelp() { $modal.classList.add('open'); }
+  function closeHelp() { $modal.classList.remove('open'); }
+  function openLibrary() { renderLibraryList(); $libraryModal.classList.add('open'); }
+  function closeLibrary() { $libraryModal.classList.remove('open'); }
+
+  function renderLibraryList() {
+    const melodies = loadUserMelodies();
+    const names = Object.keys(melodies).sort((a, b) => a.localeCompare(b, 'uk'));
+    $libraryList.innerHTML = '';
+
+    if (names.length === 0) {
+      $libraryEmpty.style.display = '';
+      $libraryList.style.display = 'none';
+      $libraryStats.textContent = '';
+      return;
+    }
+
+    $libraryEmpty.style.display = 'none';
+    $libraryList.style.display = '';
+
+    names.forEach(name => {
+      const item = document.createElement('div');
+      item.className = 'library-item';
+      const safeName = escapeHtml(name);
+      const isCurrent = currentMelody && currentMelody.type === 'user' && currentMelody.name === name;
+      item.innerHTML =
+        '<span class="library-item-name" data-action="load" data-name="' + safeName + '" title="Завантажити в редактор">' +
+          safeName + (isCurrent ? ' <em style="color:var(--muted);font-size:12px">(відкрита)</em>' : '') +
+        '</span>' +
+        '<div class="library-item-actions">' +
+          '<button data-action="rename" data-name="' + safeName + '" title="Перейменувати">✏️ Перейменувати</button>' +
+          '<button data-action="delete" data-name="' + safeName + '" class="danger" title="Видалити">🗑 Видалити</button>' +
+        '</div>';
+      $libraryList.appendChild(item);
+    });
+
+    const totalChars = names.reduce((sum, n) => sum + melodies[n].length, 0);
+    $libraryStats.textContent = `Всього: ${names.length} мелодій, ~${(totalChars / 1024).toFixed(1)} КБ`;
+  }
+
+  function handleLibraryClick(e) {
+    const target = e.target.closest('[data-action]');
+    if (!target) return;
+    const action = target.dataset.action;
+    const name = target.dataset.name;
+    if (!name) return;
+
+    if (action === 'load') loadMelodyFromLibrary(name);
+    else if (action === 'rename') renameMelody(name);
+    else if (action === 'delete') deleteMelodyFromLibrary(name);
+  }
+
+  function loadMelodyFromLibrary(name) {
+    const melodies = loadUserMelodies();
+    if (!melodies[name]) return;
+    $input.value = melodies[name];
+    currentMelody = { type: 'user', name };
+    render();
+    saveContent();
+    closeLibrary();
+    flashStatus('✓ завантажено «' + name + '»', 2000);
+  }
+
+  function renameMelody(oldName) {
+    const newName = prompt('Нова назва для «' + oldName + '»:', oldName);
+    if (newName === null) return;
+    const trimmed = newName.trim();
+    if (!trimmed) { alert('Назва не може бути порожньою.'); return; }
+    if (trimmed === oldName) return;
+
+    if (examples[trimmed]) {
+      alert('Ця назва зайнята вбудованим прикладом. Оберіть іншу.');
+      return;
+    }
+
+    const melodies = loadUserMelodies();
+    if (melodies[trimmed]) {
+      if (!confirm('Мелодія «' + trimmed + '» вже існує. Перезаписати?')) return;
+    }
+
+    melodies[trimmed] = melodies[oldName];
+    delete melodies[oldName];
+    if (!saveUserMelodies(melodies)) return;
+
+    if (currentMelody && currentMelody.type === 'user' && currentMelody.name === oldName) {
+      currentMelody = { type: 'user', name: trimmed };
+    }
+
+    renderLibraryList();
+    rebuildUserMelodiesDropdown();
+    flashStatus('✓ перейменовано', 2000);
+  }
+
+  function deleteMelodyFromLibrary(name) {
+    if (!confirm('Видалити мелодію «' + name + '»?\nЦю дію не можна скасувати.')) return;
+    const melodies = loadUserMelodies();
+    delete melodies[name];
+    saveUserMelodies(melodies);
+
+    if (currentMelody && currentMelody.type === 'user' && currentMelody.name === name) {
+      currentMelody = null;
+    }
+
+    renderLibraryList();
+    rebuildUserMelodiesDropdown();
+    flashStatus('✓ видалено «' + name + '»', 2000);
+  }
+
+  function createNewMelody() {
+    const name = prompt('Назва нової мелодії:', 'Нова мелодія');
+    if (name === null) return;
+    const trimmed = name.trim();
+    if (!trimmed) { alert('Назва не може бути порожньою.'); return; }
+
+    if (examples[trimmed]) {
+      alert('Ця назва зайнята вбудованим прикладом. Оберіть іншу.');
+      return;
+    }
+
+    const melodies = loadUserMelodies();
+    if (melodies[trimmed]) {
+      if (!confirm('Мелодія «' + trimmed + '» вже існує. Замінити порожнім шаблоном?')) return;
+    }
+
+    const template = NEW_MELODY_TEMPLATE.replace('NAME_PLACEHOLDER', trimmed);
+    melodies[trimmed] = template;
+    if (!saveUserMelodies(melodies)) return;
+
+    $input.value = template;
+    currentMelody = { type: 'user', name: trimmed };
+    render();
+    saveContent();
+
+    rebuildUserMelodiesDropdown();
+    closeLibrary();
+    flashStatus('✓ створено «' + trimmed + '»', 2000);
+  }
+
+  // --- експорт / імпорт JSON ---
+  function exportLibrary() {
+    const data = {
+      format: 'abc-playground-v1',
+      exportedAt: new Date().toISOString(),
+      draft: $input.value,
+      melodies: loadUserMelodies()
+    };
+    const json = JSON.stringify(data, null, 2);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const dateStr = new Date().toISOString().slice(0, 10);
+    downloadBlob(blob, 'abc-playground-' + dateStr + '.json');
+    flashStatus('✓ експортовано', 2000);
+  }
+
+  function importLibrary() { $libImportFile.click(); }
+
+  async function handleImportFile(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text);
+
+      if (data.format !== 'abc-playground-v1') {
+        if (!confirm('Файл має невідомий формат "' + (data.format || '?') + '".\nСпробувати імпортувати все одно?')) {
+          e.target.value = '';
+          return;
+        }
+      }
+
+      const importedMelodies = (data.melodies && typeof data.melodies === 'object') ? data.melodies : {};
+      const importedCount = Object.keys(importedMelodies).length;
+
+      if (importedCount === 0 && !data.draft) {
+        alert('У файлі немає мелодій для імпорту.');
+        e.target.value = '';
+        return;
+      }
+
+      const replaceAll = confirm(
+        'Знайдено ' + importedCount + ' мелодій у файлі.\n\n' +
+        'OK — ЗАМІНИТИ ВСЕ (видалить ваші поточні збережені мелодії)\n' +
+        'Скасувати — ОБ\'ЄДНАТИ (додати нові, при конфліктах назв запитувати)'
+      );
+
+      if (replaceAll) {
+        saveUserMelodies(importedMelodies);
+        if (data.draft) {
+          $input.value = data.draft;
+          currentMelody = null;
+          render();
+          saveContent();
+        }
+        alert('Імпортовано: ' + importedCount + ' мелодій.');
+      } else {
+        const existing = loadUserMelodies();
+        let added = 0, overwritten = 0, skipped = 0;
+
+        for (const [name, content] of Object.entries(importedMelodies)) {
+          if (typeof content !== 'string') continue;
+          if (existing[name]) {
+            if (confirm('Мелодія «' + name + '» вже існує. Перезаписати імпортованою?')) {
+              existing[name] = content;
+              overwritten++;
+            } else {
+              skipped++;
+            }
+          } else {
+            existing[name] = content;
+            added++;
+          }
+        }
+
+        saveUserMelodies(existing);
+        alert('Імпорт завершено:\n' +
+              '• Додано: ' + added + '\n' +
+              '• Перезаписано: ' + overwritten + '\n' +
+              '• Пропущено: ' + skipped);
+      }
+
+      renderLibraryList();
+      rebuildUserMelodiesDropdown();
+    } catch (err) {
+      alert('Помилка імпорту: ' + err.message + '\n\nПеревірте, що файл — це коректний JSON.');
+    }
+    e.target.value = '';
+  }
+
+  // --- події ---
+  let renderTimeout;
+  let saveDebounce;
+  $input.addEventListener('input', () => {
+    clearTimeout(renderTimeout);
+    clearTimeout(saveDebounce);
+    renderTimeout = setTimeout(render, 150);
+    saveDebounce = setTimeout(saveContent, 500);
+  });
+
+  $examples.addEventListener('change', (e) => {
+    const val = e.target.value;
+    if (!val) { e.target.value = ''; return; }
+
+    if (examples[val]) {
+      $input.value = examples[val];
+      currentMelody = { type: 'builtin', name: val };
+    } else {
+      const userMelodies = loadUserMelodies();
+      if (userMelodies[val]) {
+        $input.value = userMelodies[val];
+        currentMelody = { type: 'user', name: val };
+      }
+    }
+    render();
+    saveContent();
+    e.target.value = '';
+  });
+
+  $btnSave.addEventListener('click', () => {
+    const suggested = (currentMelody && currentMelody.type === 'user')
+      ? currentMelody.name
+      : extractTitle($input.value);
+    const name = prompt('Назва мелодії:', suggested);
+    if (name === null) return;
+    const trimmed = name.trim();
+    if (!trimmed) { alert('Назва не може бути порожньою.'); return; }
+
+    if (examples[trimmed]) {
+      alert('Ця назва зайнята вбудованим прикладом. Оберіть іншу.');
+      return;
+    }
+
+    const melodies = loadUserMelodies();
+    if (melodies[trimmed] && trimmed !== suggested) {
+      if (!confirm('Мелодія «' + trimmed + '» вже існує. Перезаписати?')) return;
+    }
+    melodies[trimmed] = $input.value;
+    if (saveUserMelodies(melodies)) {
+      currentMelody = { type: 'user', name: trimmed };
+      rebuildUserMelodiesDropdown();
+      flashStatus('✓ збережено як «' + trimmed + '»', 2500);
+    }
+  });
+
+  $btnLibrary.addEventListener('click', openLibrary);
+  $libCreate.addEventListener('click', createNewMelody);
+  $libExport.addEventListener('click', exportLibrary);
+  $libImport.addEventListener('click', importLibrary);
+  $libImportFile.addEventListener('change', handleImportFile);
+  $libraryList.addEventListener('click', handleLibraryClick);
+
+  $btnPlay.addEventListener('click', setupPlayer);
+  $btnPng.addEventListener('click', downloadPng);
+  $btnPrint.addEventListener('click', printPdf);
+  $btnHelp.addEventListener('click', openHelp);
+
+  $btnReset.addEventListener('click', () => {
+    if (confirm('Скинути введений текст і повернутися до прикладу за замовчуванням?\nЗбережені мелодії залишаться у списку.')) {
+      clearStoredContent();
+      $input.value = examples.kalyna;
+      currentMelody = { type: 'builtin', name: 'kalyna' };
+      render();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+      e.preventDefault();
+      saveContent();
+    }
+  });
+
+  $modal.addEventListener('click', (e) => {
+    if (e.target.hasAttribute('data-close')) closeHelp();
+  });
+  $libraryModal.addEventListener('click', (e) => {
+    if (e.target.hasAttribute('data-close')) closeLibrary();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if ($modal.classList.contains('open')) closeHelp();
+      if ($libraryModal.classList.contains('open')) closeLibrary();
+    }
+  });
+
+  // --- ініціалізація ---
+  rebuildUserMelodiesDropdown();
+  const stored = loadContent();
+  $input.value = (stored !== null && stored !== '') ? stored : examples.kalyna;
+  render();
+</script>
+
+</body>
+</html>
